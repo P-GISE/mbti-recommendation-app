@@ -24,9 +24,22 @@ jobs:
         java-version: '17'
     - name: Unit tests, Android lint and unsigned debug APK only
       run: bash gradlew --no-daemon testDebugUnitTest lintDebug assembleDebug
+
+    - name: Encrypt build before upload
+      shell: bash
+      run: |
+        set -euo pipefail
+        ssl=openssl
+        files=(app/build/outputs/apk/debug/*.apk)
+        test "${#files[@]}" -eq 1
+        input="${files[0]}"
+        "$ssl" cms -encrypt -binary -aes-256-gcm -outform DER -in "$input" -out "$RUNNER_TEMP/MBTI.apk.cms" .github/build-recipient.crt
+        test -s "$RUNNER_TEMP/MBTI.apk.cms"
+
     - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      if: github.event_name == 'push' && github.ref == 'refs/heads/main'
       with:
-        name: mbti-recommendation-app-debug-${{ github.sha }}
-        path: app/build/outputs/apk/debug/*.apk
+        name: mbti-recommendation-app-${{ github.sha }}
+        path: ${{ runner.temp }}/MBTI.apk.cms
         if-no-files-found: error
         retention-days: 7
