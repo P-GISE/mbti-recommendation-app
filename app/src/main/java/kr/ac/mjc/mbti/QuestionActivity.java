@@ -3,7 +3,6 @@ package kr.ac.mjc.mbti;
 
 import android.content.Intent;
 import android.os.Bundle;
-import android.view.View;
 import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
@@ -16,9 +15,7 @@ import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowInsetsCompat;
 
-import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.Collections;
 import java.util.List;
 
 public class QuestionActivity extends AppCompatActivity {
@@ -32,13 +29,11 @@ public class QuestionActivity extends AppCompatActivity {
 
     // 데이터 변수들
     private String selectedCategory;
-    private int currentQuestionIndex = 0;
-    private final int TOTAL_QUESTIONS = 30;  // 전체 질문 수
-    private final int QUESTIONS_TO_SHOW = 10; // 실제 보여줄 질문 수
-    private ArrayList<String> userAnswers = new ArrayList<>();
+    private static final int QUESTIONS_TO_SHOW = 10;
+    private QuestionSession session;
+    private final Runnable advance = this::advanceQuestion;
     private List<String> allQuestions;  // 전체 질문 리스트
     private List<String[]> allAnswerOptions;  // 전체 답변 옵션 리스트
-    private ArrayList<Integer> selectedQuestionIndices; // 랜덤으로 선택된 질문 인덱스
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -67,8 +62,8 @@ public class QuestionActivity extends AppCompatActivity {
         // 질문 데이터 초기화
         initQuestionData();
 
-        // 랜덤하게 10개 질문 선택
-        selectRandomQuestions();
+        session = new QuestionSession(allQuestions.size(), QUESTIONS_TO_SHOW);
+        progressBar.setMax(session.size());
 
         // 클릭 리스너 설정
         setupClickListeners();
@@ -95,30 +90,6 @@ public class QuestionActivity extends AppCompatActivity {
 
         // 카테고리 표시
         tvCategory.setText(selectedCategory + " 추천");
-
-        // 프로그레스바 최대값 설정
-        progressBar.setMax(QUESTIONS_TO_SHOW);
-    }
-
-    /**
-     * 랜덤하게 10개 질문 선택
-     */
-    private void selectRandomQuestions() {
-        selectedQuestionIndices = new ArrayList<>();
-        List<Integer> allIndices = new ArrayList<>();
-
-        // 0부터 29까지의 인덱스 생성
-        for (int i = 0; i < TOTAL_QUESTIONS; i++) {
-            allIndices.add(i);
-        }
-
-        // 섞기
-        Collections.shuffle(allIndices);
-
-        // 앞에서 10개만 선택
-        for (int i = 0; i < QUESTIONS_TO_SHOW; i++) {
-            selectedQuestionIndices.add(allIndices.get(i));
-        }
     }
 
     /**
@@ -479,12 +450,6 @@ public class QuestionActivity extends AppCompatActivity {
                 new String[]{"적극적으로 의견을 개진", "조화를 위해 양보하는 편"},
                 new String[]{"큰 그림을 그리며 계획", "단계별로 차근차근 계획"}
         );
-
-        // 기본 카테고리는 30개가 없으므로 10개만 사용
-        selectedQuestionIndices = new ArrayList<>();
-        for (int i = 0; i < 10; i++) {
-            selectedQuestionIndices.add(i);
-        }
     }
 
     /**
@@ -502,56 +467,48 @@ public class QuestionActivity extends AppCompatActivity {
         });
 
         // 뒤로가기 버튼
-        btnBack.setOnClickListener(v -> {
-            if (currentQuestionIndex > 0) {
-                // 이전 질문으로
-                currentQuestionIndex--;
-                userAnswers.remove(userAnswers.size() - 1); // 마지막 답변 제거
-                displayQuestion();
-            } else {
-                // 첫 번째 질문이면 이전 화면으로
-                finish();
-            }
-        });
+        btnBack.setOnClickListener(v -> onBackPressed());
     }
 
     /**
      * 답변 선택 처리
      */
     private void selectAnswer(int answerIndex) {
-        // 현재 표시 중인 질문의 실제 인덱스 가져오기
-        int actualQuestionIndex = selectedQuestionIndices.get(currentQuestionIndex);
-
-        // 답변 저장 (질문인덱스:선택한답변인덱스 형식)
-        userAnswers.add(actualQuestionIndex + ":" + answerIndex);
-
-        // 버튼 애니메이션
+        if (!session.answer(answerIndex)) return;
+        setInputEnabled(false);
         Button selectedButton = answerIndex == 0 ? btnAnswer1 : btnAnswer2;
         animateButton(selectedButton);
+        questionContainer.postDelayed(advance, 200);
+    }
 
-        // 다음 질문으로 이동 (딜레이 후)
-        selectedButton.postDelayed(() -> {
-            if (currentQuestionIndex < QUESTIONS_TO_SHOW - 1) {
-                currentQuestionIndex++;
-                displayQuestion();
-            } else {
-                // 모든 질문 완료 - 결과 화면으로
-                showResults();
-            }
-        }, 200);
+    private void setInputEnabled(boolean enabled) {
+        btnAnswer1.setEnabled(enabled);
+        btnAnswer2.setEnabled(enabled);
+        btnBack.setEnabled(enabled);
+    }
+
+    private void advanceQuestion() {
+        if (isFinishing() || isDestroyed()) return;
+        if (session.isComplete()) {
+            showResults();
+            return;
+        }
+        session.finishTransition();
+        displayQuestion();
+        setInputEnabled(true);
     }
 
     /**
      * 질문 표시
      */
     private void displayQuestion() {
-        if (currentQuestionIndex < selectedQuestionIndices.size()) {
+        if (!session.isComplete()) {
             // 실제 질문 인덱스 가져오기
-            int actualQuestionIndex = selectedQuestionIndices.get(currentQuestionIndex);
+            int actualQuestionIndex = session.currentQuestion();
 
             // 질문 번호 및 진행률 업데이트
-            tvQuestionNumber.setText((currentQuestionIndex + 1) + "/" + QUESTIONS_TO_SHOW);
-            progressBar.setProgress(currentQuestionIndex + 1);
+            tvQuestionNumber.setText((session.position() + 1) + "/" + session.size());
+            progressBar.setProgress(session.position() + 1);
 
             // 질문 및 답변 옵션 표시
             tvQuestion.setText(allQuestions.get(actualQuestionIndex));
@@ -615,8 +572,8 @@ public class QuestionActivity extends AppCompatActivity {
         // ResultActivity로 이동
         Intent intent = new Intent(this, ResultActivity.class);
         intent.putExtra("category", selectedCategory);
-        intent.putStringArrayListExtra("answers", userAnswers);
-        intent.putIntegerArrayListExtra("questionIndices", selectedQuestionIndices);
+        intent.putStringArrayListExtra("answers", session.answers());
+        intent.putIntegerArrayListExtra("questionIndices", session.questionIndices());
         startActivity(intent);
         finish(); // 질문 화면 종료
     }
@@ -630,13 +587,14 @@ public class QuestionActivity extends AppCompatActivity {
 
     @Override
     public void onBackPressed() {
-        if (currentQuestionIndex > 0) {
-            // 이전 질문으로
-            currentQuestionIndex--;
-            userAnswers.remove(userAnswers.size() - 1);
-            displayQuestion();
-        } else {
-            super.onBackPressed();
-        }
+        if (session.isTransitioning()) return;
+        if (session.previous()) displayQuestion();
+        else super.onBackPressed();
+    }
+
+    @Override
+    protected void onDestroy() {
+        questionContainer.removeCallbacks(advance);
+        super.onDestroy();
     }
 }
